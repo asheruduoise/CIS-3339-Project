@@ -13,6 +13,53 @@ This project has been developed over time by students in the CIS 4339/3339 cours
 starter template is based on work by Jeremy Griffith and Edwin Charly (Spring 2023) and
 Elliot Farmer Garcia, Agatha Molski and Chris Blanco (Fall 2022).
 
+**Jump to:** [How it works](#how-it-works) · [Quick start](#2-quick-start-grader-path) ·
+[Rubric checklist](#rubric-checklist) · [How we worked](#how-we-worked-github-workflow) ·
+[Team](#team)
+
+---
+
+## How it works
+
+Three pieces talk to each other. The browser never touches the database: it asks the API,
+and the API decides what this user is allowed to see.
+
+```mermaid
+flowchart LR
+    U(["Staff member<br/>admin = editor<br/>user = viewer"]) --> F["Frontend<br/>Vue 3 production build<br/>localhost:5173"]
+    F -- "HTTP + login token (JWT)" --> A["Backend API<br/>Node + Express<br/>localhost:3000"]
+    A -- "Mongoose" --> D[("MongoDB Atlas<br/>database cis3339")]
+```
+
+Every request to the API goes through the same checks, in this order:
+
+```mermaid
+flowchart LR
+    R["Request"] --> A1{"requireAuth<br/>valid token?"}
+    A1 -- no --> E1["401<br/>Authentication required"]
+    A1 -- yes --> A2{"requireRole('editor')<br/>(changes only)"}
+    A2 -- viewer --> E2["403<br/>You do not have permission"]
+    A2 -- editor --> A3["withOrg(filter, req)<br/>adds the user's org<br/>from the token"]
+    A3 --> Q{"record in<br/>my org?"}
+    Q -- no --> E3["404<br/>not found"]
+    Q -- yes --> OK["200 / 201<br/>the data"]
+```
+
+Any error, anywhere, ends in **one** error handler that answers `{"error": "..."}` with
+`400`, `401`, `403`, `404` or `500`, and never sends a stack trace to the browser.
+
+### In the app
+
+| Same message for any failed login (S1) | Editor: dashboard with live data |
+| --- | --- |
+| ![Login error](docs/images/login-error.png) | ![Dashboard](docs/images/dashboard.png) |
+| **Editor: register a client for an event (B1)** | **Viewer: read-only, no buttons that change data (S1)** |
+| ![Register a client](docs/images/register-toast.png) | ![Viewer read-only](docs/images/clientdetails-viewer.png) |
+| **Another organization's client → "Client not found" (S1)** | **`otheradmin` only sees the Isolation Test Org** |
+| ![Organization isolation](docs/images/isolation-not-found.png) | ![Other org](docs/images/otheradmin-findclient.png) |
+| **Clear validation messages** | **Create an event with the org's services** |
+| ![Client form validation](docs/images/clientform-errors.png) | ![Event form](docs/images/eventform.png) |
+
 ---
 
 ## 1. Prerequisites
@@ -291,9 +338,66 @@ frontend/
 - `npm install` on recent npm versions may warn that install scripts were skipped (bcrypt, esbuild,
   vue-demi, mongodb-memory-server). That is expected: they ship prebuilt files and work without them.
 
+## Rubric checklist
+
+Where each grading item is covered, and how to check it yourself.
+
+| Canvas rubric item | Pts | Where / how to check |
+| --- | ---: | --- |
+| MongoDB can be accessed remotely | 5 | `backend/.env` points at the course **MongoDB Atlas** cluster (§3). Atlas Network Access allows any IP during grading, so `npm run db:init` and `npm start` connect from any machine (§4, §8). |
+| Backend runs without errors | 5 | `npm install` + `npm start` (§2). Settings are checked on startup; `http://localhost:3000/health` → `{"status":"ok","db":"connected"}`. |
+| Frontend runs and communicates with the backend | 5 | `npm run build` + `npm run preview` on `http://localhost:5173` (§2), the one origin the API's CORS allows (§5, §8). Every page loads real data from the API; the Sprint 2 mocks are gone. |
+| Log in as admin or user, and all functions work | 10 | `admin`/`admin` (editor) and `user`/`user` (viewer), created by `db:init` (§2, §4). Clients, events, services, registration, dashboard: see [How it works](#how-it-works); rules in §5 and §6. |
+| Required documentation | 10 | This README (prerequisites, install/start, every `.env` variable, db:init, build/test commands, demo users, deployment with SPA fallback + CORS, known limitations), plus [`backend/README.md`](backend/README.md) (API reference) and [`frontend/README.md`](frontend/README.md). |
+| Video presentation (10–15 min) | 10 | Submitted on Canvas. It shows database initialization, logging in as both roles, a denied viewer action, an organization isolation test, the client/event/service workflows, `npm run build`, and the production build running. |
+
+| Sprint 3 requirement | Where |
+| --- | --- |
+| **S1** `requireAuth` (401), `requireRole('editor')` (403), `withOrg`, CORS locked to `CORS_ORIGIN`, same failed-login message | §5 · `backend/auth/` · `backend/app.js` |
+| **B1** register / deregister rules (no duplicates, "Already registered", "Not registered", 404 across orgs) | §6 · `backend/routes/events.js` |
+| **B2** one `{ "error" }` handler (400/404/500, no stack traces) + `GET /health` | §6 · `backend/middleware/errorHandler.js` |
+| **D1** `npm run db:init` (idempotent, non-destructive, checks config, summary, exit codes, demo users with bcrypt, sample data, indexes) | §4 · `backend/scripts/db-init.js` |
+| **D2** deployable production build + deployment docs | §2, §7, §8 · `frontend/public/_redirects` |
+| Every frontend mock replaced by a real API call | `frontend/src/api/api.js` (no mock adapter) |
+| Committed `backend/.env` and `frontend/.env` with a working config | §3 |
+| Bonus: automated tests | §7: backend `npm test` (24), frontend `npm test` (15) |
+
+**Definition of done**, step by step: install (§2) → `npm run db:init` on an empty database (§4)
+→ start backend and frontend (§2) → log in as viewer and editor (§2) → check the authorization
+and isolation rules (§5) → client, event and service workflows (in the app) →
+`npm run build` + `npm run preview` (§7).
+
+## How we worked (GitHub workflow)
+
+Nobody pushes to `main` directly. Each member works on their own branch, commits only their own
+files, and opens a pull request that **another** member reviews and merges.
+
+```mermaid
+flowchart LR
+    M["main"] --> B["your branch<br/>sprint3-name-topic"]
+    B --> C["small commits<br/>(your own files)"]
+    C --> P["pull request"]
+    P --> R["review by another<br/>team member"]
+    R --> G["merge into main"]
+    G --> M
+```
+
+Sprint 3 pull requests, in merge order (each one builds on the ones before it):
+
+| # | Member | What | Reviewer |
+| --- | --- | --- | --- |
+| 1 | Omoteleola | B2 error handler, `/health`, config check, CORS lock-down | Simisola |
+| 2 | Asher | S1 `requireAuth` / `requireRole` / `withOrg`, login with `orgId` | Jude |
+| 3 | Simisola | Model validation, org-scoped clients and services | Asher |
+| 4 | Jude | Org-scoped events + B1 registration rules; frontend on the real API | Omoteleola |
+| 5 | Neso | D1 `npm run db:init`, sample data, Mongoose 8, backend/frontend docs | Asher |
+| 6 | Omoteleola | Bonus: backend tests | Jude |
+| 7 | Simisola | Bonus: frontend tests | Neso |
+| 8 | Jude | Atlas database + committed `backend/.env`, this README | Neso |
+
 ## Team
 
 Group 24: Asher, Jude, Neso, Omoteleola, Simisola. Work was split into pull requests per
-member and reviewed by another member before merging. AI assistance (Claude) was used to draft
-code and documentation; the team reviewed, ran and tested everything before committing (see the
-technical report's AI appendix).
+member (table above) and reviewed by another member before merging. AI assistance (Claude) was
+used to draft code and documentation; the team reviewed, ran and tested everything before
+committing (see the technical report's AI appendix).
